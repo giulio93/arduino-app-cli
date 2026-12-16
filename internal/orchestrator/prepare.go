@@ -62,7 +62,7 @@ func PrepareRelease(
 
 	// The release ships the records of its models: the index of this board is not the one
 	// that built it and may not know them.
-	models, err := arduinoApp.ReleaseModels(docker, cfg, plat)
+	models, err := arduinoApp.ReleaseModels(cfg, plat)
 	if err != nil {
 		return fmt.Errorf("cannot read the models the release ships: %w", err)
 	}
@@ -135,7 +135,7 @@ func PrepareInstalledRelease(
 		return fmt.Errorf("%w: %q is not installed from a release", ErrBadRequest, arduinoApp.Name)
 	}
 
-	prj, err := renderRelease(ctx, docker, provisioner, arduinoApp, cfg, plat)
+	prj, err := renderRelease(ctx, provisioner, arduinoApp, cfg, plat)
 	if err != nil {
 		return err
 	}
@@ -221,7 +221,6 @@ func prepareModels(
 // froze. It runs once the release is in place: the paths it resolves are absolute.
 func renderRelease(
 	ctx context.Context,
-	docker command.Cli,
 	provisioner *Provision,
 	arduinoApp app.ArduinoApp,
 	cfg config.Configuration,
@@ -231,7 +230,7 @@ func renderRelease(
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the bricks the release ships: %w", err)
 	}
-	modelsIndex, err := arduinoApp.ReleaseModels(docker, cfg, plat)
+	modelsIndex, err := arduinoApp.ReleaseModels(cfg, plat)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the models the release ships: %w", err)
 	}

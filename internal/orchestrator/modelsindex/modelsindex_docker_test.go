@@ -13,9 +13,9 @@ import (
 	"io"
 	"iter"
 	"net"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -157,221 +157,154 @@ func writeStdoutFrame(w io.Writer, payload string) {
 	_, _ = io.WriteString(w, payload)
 }
 
-// listModelsCmd is the listing container's command, as testdata/with-handlers declares it.
-const listModelsCmd = "/app/list_models.sh"
-
-// listingWith wraps model entries in the envelope the listing command prints.
-func listingWith(entries ...string) string {
-	return `{"event":"info","models":[` + strings.Join(entries, ",") + `]}`
+// writeTree lays out files under root, each path relative to it.
+func writeTree(t *testing.T, root *paths.Path, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		p := root.Join(rel)
+		require.NoError(t, p.Parent().MkdirAll())
+		require.NoError(t, p.WriteFile([]byte(content)))
+	}
 }
 
-func TestGetModelByID_WithDockerMock(t *testing.T) {
-	loadHandlersTestIndex := func(t *testing.T, dockerCli client.APIClient) *ModelsIndex {
-		t.Helper()
-		dir := paths.New("testdata/with-handlers")
-		customModelsDir := dir.Join("custom-models")
-		idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, paths.New("not-existing-path"), customModelsDir, dockerCli, config.Configuration{})
-		require.NoError(t, err)
-		return idx
+func loadWithHandlers(t *testing.T, modelsDir *paths.Path) *ModelsIndex {
+	t.Helper()
+	dir := paths.New("testdata/with-handlers")
+	idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, modelsDir, dir.Join("custom-models"), config.Configuration{})
+	require.NoError(t, err)
+	return idx
+}
+
+func modelByID(t *testing.T, models []AIModel, id string) *AIModel {
+	t.Helper()
+	for i := range models {
+		if models[i].ID == id {
+			return &models[i]
+		}
 	}
+	t.Fatalf("model %q missing from the index", id)
+	return nil
+}
 
+func TestGetModelByID(t *testing.T) {
 	t.Run("the custom modeldir volume is not resolved at load time", func(t *testing.T) {
-		cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-			return "", 0
-		})
-		idx := loadHandlersTestIndex(t, cli)
-
-		require.Equal(t, []string{"${MODELS_PATH}:/models"}, idx.Handlers.listing.Volumes)
+		idx := loadWithHandlers(t, paths.New(t.TempDir()))
 		h, ok := idx.Handlers.GetHandlerByID("ai-hub-handler")
 		require.True(t, ok)
 		require.Equal(t, []string{"${MODELS_PATH:-/var/lib/arduino-app-cli/models}:/models"}, h.Volumes)
-
 	})
 
-	t.Run("piper-tts-en is pre-loaded: returns size from metadata, no Docker call", func(t *testing.T) {
-		cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-			t.Fatal("unexpected Docker call for pre-loaded model")
-			return "", 0
-		})
-		idx := loadHandlersTestIndex(t, cli)
-
-		model, err := idx.NewLookup().ByID(t.Context(), "piper-tts-en")
+	t.Run("piper-tts-en is pre-loaded: returns size from metadata", func(t *testing.T) {
+		model, err := loadWithHandlers(t, paths.New(t.TempDir())).NewLookup().ByID(t.Context(), "piper-tts-en")
 		require.NoError(t, err)
 		require.NotNil(t, model)
+		assert.Equal(t, InstalledStatus, model.Status)
 		assert.Equal(t, uint64(46*1024*1024), model.Size)
 	})
 
-	t.Run("ei:efficientnet-b4 not installed: the listing reports it absent", func(t *testing.T) {
-		cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-			return listingWith(`{"id":"ei:efficientnet-b4","installed":false,"model_size_mb":89}`), 0
-		})
-		idx := loadHandlersTestIndex(t, cli)
-
-		model, err := idx.NewLookup().ByID(t.Context(), "ei:efficientnet-b4")
+	t.Run("ei:efficientnet-b4 absent from disk: not installed, declared size", func(t *testing.T) {
+		model, err := loadWithHandlers(t, paths.New(t.TempDir())).NewLookup().ByID(t.Context(), "ei:efficientnet-b4")
 		require.NoError(t, err)
 		require.NotNil(t, model)
 		assert.Equal(t, NotInstalledStatus, model.Status)
 		assert.Equal(t, uint64(89*1024*1024), model.Size)
 	})
 
-	t.Run("ei:efficientnet-b4 installed: size falls back to the declared one", func(t *testing.T) {
-		cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-			return listingWith(`{"id":"ei:efficientnet-b4","installed":true,"model_size_mb":89}`), 0
-		})
-		idx := loadHandlersTestIndex(t, cli)
-
-		model, err := idx.NewLookup().ByID(t.Context(), "ei:efficientnet-b4")
+	t.Run("ei:efficientnet-b4 on disk: installed, measured size", func(t *testing.T) {
+		modelsDir := paths.New(t.TempDir())
+		writeTree(t, modelsDir, map[string]string{"edge-impulse/efficientnet-b4-qnn/model.eim": strings.Repeat("x", 1024*1024)})
+		model, err := loadWithHandlers(t, modelsDir).NewLookup().ByID(t.Context(), "ei:efficientnet-b4")
 		require.NoError(t, err)
 		require.NotNil(t, model)
 		assert.Equal(t, InstalledStatus, model.Status)
-		assert.Equal(t, uint64(89*1024*1024), model.Size)
+		assert.Equal(t, uint64(1024*1024), model.Size)
 	})
 
-	t.Run("listing fails: returns an error rather than a declared status", func(t *testing.T) {
-		cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-			return "", 1
-		})
-		idx := loadHandlersTestIndex(t, cli)
-
-		_, err := idx.NewLookup().ByID(t.Context(), "ei:efficientnet-b4")
-		require.Error(t, err)
+	t.Run("a folder holding only bookkeeping files is not an install", func(t *testing.T) {
+		modelsDir := paths.New(t.TempDir())
+		writeTree(t, modelsDir, map[string]string{"edge-impulse/efficientnet-b4-qnn/.arduino_metadata.yaml": "models: []\n"})
+		model, err := loadWithHandlers(t, modelsDir).NewLookup().ByID(t.Context(), "ei:efficientnet-b4")
+		require.NoError(t, err)
+		assert.Equal(t, NotInstalledStatus, model.Status)
 	})
 
-	t.Run("listing fails: an id nothing declares is absent, not an error", func(t *testing.T) {
-		// Only the listing can find an undeclared model, so a listing that did not run has
-		// not found it. A failure here would turn "no such model" into a 500.
-		cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-			return "", 1
-		})
-		idx := loadHandlersTestIndex(t, cli)
-
-		model, err := idx.NewLookup().ByID(t.Context(), "no-such-model-id")
+	t.Run("an id nothing declares or holds is absent, not an error", func(t *testing.T) {
+		model, err := loadWithHandlers(t, paths.New(t.TempDir())).NewLookup().ByID(t.Context(), "no-such-model-id")
 		require.NoError(t, err)
 		assert.Nil(t, model)
 	})
 
-	t.Run("ei-model-990187-1 custom model: always installed, no Docker call", func(t *testing.T) {
-		cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-			t.Fatal("unexpected Docker call for custom model")
-			return "", 0
-		})
-		idx := loadHandlersTestIndex(t, cli)
-
-		model, err := idx.NewLookup().ByID(t.Context(), "ei-model-990187-1")
+	t.Run("ei-model-990187-1 custom model: always installed", func(t *testing.T) {
+		model, err := loadWithHandlers(t, paths.New(t.TempDir())).NewLookup().ByID(t.Context(), "ei-model-990187-1")
 		require.NoError(t, err)
 		require.NotNil(t, model)
 		assert.Equal(t, InstalledStatus, model.Status)
 	})
 }
 
-// TestGetModelsMergesTheListing covers what the listing adds to a model the index knows:
+// TestGetModelsMergesTheListing covers what the disk adds to a model the index knows:
 // the transfer in flight, and the link the record kept.
 func TestGetModelsMergesTheListing(t *testing.T) {
 	t.Run("a transfer in flight is its own status", func(t *testing.T) {
-		const listingOutput = `{"event":"info","models":[
-			{"id":"ei:efficientnet-b4","name":"EfficientNet-B4","handler":"ei-handler","installed":false,"downloading":true,"model_size_mb":89},
-			{"id":"piper-tts-en","name":"Piper TTS","handler":"ai-hub-handler","installed":true,"model_size_mb":46}
-		]}`
-
-		cli := newFakeDockerClient(func(_ string, cmd []string) (string, int) {
-			if len(cmd) > 0 && cmd[0] == listModelsCmd {
-				return listingOutput, 0
-			}
-			return "", 0
+		modelsDir := paths.New(t.TempDir())
+		writeTree(t, modelsDir, map[string]string{
+			"edge-impulse/efficientnet-b4-qnn/model.eim": "partial",
+			"edge-impulse/efficientnet-b4-qnn/.download": `{"status":"downloading","handler":"ei-handler"}`,
 		})
-
-		dir := paths.New("testdata/with-handlers")
-		idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, paths.New("not-existing-path"), dir.Join("custom-models"), cli, config.Configuration{})
+		models, err := loadWithHandlers(t, modelsDir).NewLookup().All(t.Context())
 		require.NoError(t, err)
-
-		models, err := idx.NewLookup().All(t.Context())
-		require.NoError(t, err)
-		byID := func(id string) *AIModel {
-			t.Helper()
-			for i := range models {
-				if models[i].ID == id {
-					return &models[i]
-				}
-			}
-			t.Fatalf("model %q missing from the index", id)
-			return nil
-		}
-
-		downloading := byID("ei:efficientnet-b4")
-		assert.Equal(t, DownloadingStatus, downloading.Status, "a transfer in flight is its own status")
-
-		// The field is absent for this entry: it must not inherit the neighbor's.
-		installed := byID("piper-tts-en")
-		assert.Equal(t, InstalledStatus, installed.Status)
+		assert.Equal(t, DownloadingStatus, modelByID(t, models, "ei:efficientnet-b4").Status)
+		assert.Equal(t, InstalledStatus, modelByID(t, models, "piper-tts-en").Status)
 	})
 
 	t.Run("the record carries the link a model was downloaded from", func(t *testing.T) {
-		const listingOutput = `{"event":"info","models":[
-			{"id":"llamacpp:ggml-org/SmolVLM-256M-Instruct-GGUF/SmolVLM-256M-Instruct-Q8_0",
-			 "name":"ggml-org/SmolVLM-256M-Instruct-GGUF/SmolVLM-256M-Instruct-Q8_0",
-			 "handler":"llamacpp","runtime":"llamacpp","model_publisher":"ggml-org",
-			 "model_origin":"user","installed":true,
-			 "mmproj":"/models/llamacpp/ggml-org/SmolVLM-256M-Instruct-GGUF/mmproj-SmolVLM-256M-Instruct-Q8_0.gguf",
-			 "download_metadata":{
-				"downloaded_at":"2026-09-02T09:04:32Z",
-				"handler":"hf-handler",
-				"model_id":"llamacpp:ggml-org/SmolVLM-256M-Instruct-GGUF/SmolVLM-256M-Instruct-Q8_0",
-				"model_origin":"user",
-				"inputs":{
-					"models_repository":"llamacpp",
-					"model_directory":"ggml-org/SmolVLM-256M-Instruct-GGUF",
-					"model_url":"https://huggingface.co/ggml-org/SmolVLM-256M-Instruct-GGUF/resolve/main/SmolVLM-256M-Instruct-Q8_0.gguf"}}},
-			{"id":"ei:efficientnet-b4","name":"EfficientNet-B4","handler":"ei-handler","installed":true,
-			 "runtime":"edge-impulse-sdk","model_publisher":"qualcomm-ai-hub",
-			 "download_metadata":{
-				"downloaded_at":"2026-08-30T11:02:00Z",
-				"handler":"ei-handler",
-				"model_id":"ei:efficientnet-b4",
-				"model_origin":"builtin",
-				"inputs":{"ei_project_id":"948887","ei_impulse_id":"4"}}}
-		]}`
-
-		cli := newFakeDockerClient(func(_ string, cmd []string) (string, int) {
-			if len(cmd) > 0 && cmd[0] == listModelsCmd {
-				return listingOutput, 0
-			}
-			return "", 0
+		modelsDir := paths.New(t.TempDir())
+		writeTree(t, modelsDir, map[string]string{
+			"llamacpp/ggml-org/SmolVLM-256M-Instruct-GGUF/SmolVLM-256M-Instruct-Q8_0.gguf":        "gguf",
+			"llamacpp/ggml-org/SmolVLM-256M-Instruct-GGUF/mmproj-SmolVLM-256M-Instruct-Q8_0.gguf": "proj",
+			"llamacpp/ggml-org/SmolVLM-256M-Instruct-GGUF/.arduino_metadata.yaml": `models:
+  - handler: hf-handler
+    model_id: llamacpp:ggml-org/SmolVLM-256M-Instruct-GGUF/SmolVLM-256M-Instruct-Q8_0-multimodal
+    model_origin: user
+    files: [SmolVLM-256M-Instruct-Q8_0.gguf, mmproj-SmolVLM-256M-Instruct-Q8_0.gguf]
+    inputs:
+      models_repository: llamacpp
+      model_directory: ggml-org/SmolVLM-256M-Instruct-GGUF
+      model_url: https://huggingface.co/ggml-org/SmolVLM-256M-Instruct-GGUF/resolve/main/SmolVLM-256M-Instruct-Q8_0.gguf
+`,
+			"edge-impulse/efficientnet-b4-qnn/model.eim": "eim",
+			"edge-impulse/efficientnet-b4-qnn/.arduino_metadata.yaml": `models:
+  - handler: ei-handler
+    model_id: ei:efficientnet-b4
+    model_origin: built_in
+    inputs: {ei_project_id: "948887", ei_impulse_id: "4"}
+`,
 		})
-
-		dir := paths.New("testdata/with-handlers")
-		idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, paths.New("not-existing-path"), dir.Join("custom-models"), cli, config.Configuration{})
-		require.NoError(t, err)
-
+		idx := loadWithHandlers(t, modelsDir)
 		models, err := idx.NewLookup().All(t.Context())
 		require.NoError(t, err)
-		byID := func(id string) *AIModel {
-			t.Helper()
-			for i := range models {
-				if models[i].ID == id {
-					return &models[i]
-				}
-			}
-			t.Fatalf("model %q missing from the index", id)
-			return nil
-		}
 
-		// The listing reports a projection file, so the bricks that read images can run it.
-		// Nothing declares this model, so its bricks are derived from what was downloaded.
-		vision := byID("llamacpp:ggml-org/SmolVLM-256M-Instruct-GGUF/SmolVLM-256M-Instruct-Q8_0")
+		// The record names the projector under the multimodal id: only that model was downloaded.
+		vision := modelByID(t, models, "llamacpp:ggml-org/SmolVLM-256M-Instruct-GGUF/SmolVLM-256M-Instruct-Q8_0-multimodal")
+		assert.Equal(t, InstalledStatus, vision.Status)
 		assert.Equal(t, []BrickConfig{{ID: vlmBrickID}, {ID: multimodalLLMBrickID}, {ID: decisionModelBrickID}}, vision.Bricks)
 		assert.Equal(t, map[string]string{
 			"source-model-url": "https://huggingface.co/ggml-org/SmolVLM-256M-Instruct-GGUF/resolve/main/SmolVLM-256M-Instruct-Q8_0.gguf",
 			"runtime":          "llamacpp",
 			"publisher":        "ggml-org",
-		}, vision.Metadata, "the link comes from the record the listing carries")
+		}, vision.Metadata)
+		// The text model of the same file has no record of its own, so it is not a manageable user model.
+		assert.False(t, slices.ContainsFunc(models, func(m AIModel) bool {
+			return m.ID == "llamacpp:SmolVLM-256M-Instruct-Q8_0" || m.ID == "llamacpp:ggml-org/SmolVLM-256M-Instruct-GGUF/SmolVLM-256M-Instruct-Q8_0"
+		}))
 
 		// This record names project and impulse numbers, not a link, so no link is added.
 		assert.Equal(t, map[string]string{
 			"model_size_mb": "89",
 			"source":        "edgeimpulse",
 			"runtime":       "edge-impulse-sdk",
-			"publisher":     "qualcomm-ai-hub",
-		}, byID("ei:efficientnet-b4").Metadata)
+			"publisher":     "edge-impulse",
+		}, modelByID(t, models, "ei:efficientnet-b4").Metadata)
 
 		known, ok := idx.NewLookup().known("ei:efficientnet-b4")
 		require.True(t, ok)
@@ -383,15 +316,7 @@ func TestGetModelsMergesTheListing(t *testing.T) {
 // TestModelForBrick covers the write path: the lookup answers on plain ids, and reports
 // the model under its own id so the caller stores that.
 func TestModelForBrick(t *testing.T) {
-	cli := newFakeDockerClient(func(_ string, cmd []string) (string, int) {
-		if len(cmd) > 0 && cmd[0] == listModelsCmd {
-			return listingWith(`{"id":"ei:efficientnet-b4","installed":true,"model_size_mb":89}`), 0
-		}
-		return "", 0
-	})
-	dir := paths.New("testdata/with-handlers")
-	idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, paths.New("not-existing-path"), dir.Join("custom-models"), cli, config.Configuration{})
-	require.NoError(t, err)
+	idx := loadWithHandlers(t, paths.New(t.TempDir()))
 
 	model, err := idx.NewLookup().ModelForBrick(t.Context(), "ei:efficientnet-b4", "arduino:image_classification")
 	require.NoError(t, err)
@@ -404,94 +329,55 @@ func TestModelForBrick(t *testing.T) {
 	assert.Nil(t, other)
 }
 
-// TestLookupRunsOneListing pins the reason Lookup exists: callers that query per brick
-// would otherwise pay a container start each, which on a board is seconds per brick.
-func TestLookupRunsOneListing(t *testing.T) {
-	var listings atomic.Int64
-	newIndex := func(t *testing.T) *ModelsIndex {
-		t.Helper()
-		cli := newFakeDockerClient(func(_ string, cmd []string) (string, int) {
-			if len(cmd) > 0 && cmd[0] == listModelsCmd {
-				listings.Add(1)
-			}
-			return listingWith(`{"id":"ei:efficientnet-b4","installed":true,"model_size_mb":89}`), 0
-		})
-		dir := paths.New("testdata/with-handlers")
-		idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, paths.New("not-existing-path"), dir.Join("custom-models"), cli, config.Configuration{})
-		require.NoError(t, err)
-		return idx
-	}
+// TestLookupScansOnce pins that queries on one Lookup share one scan of the disk.
+func TestLookupScansOnce(t *testing.T) {
+	modelsDir := paths.New(t.TempDir())
+	idx := loadWithHandlers(t, modelsDir)
+	lookup := idx.NewLookup()
 
-	t.Run("three queries share one listing", func(t *testing.T) {
-		listings.Store(0)
-		lookup := newIndex(t).NewLookup()
+	model, err := lookup.ByID(t.Context(), "ei:efficientnet-b4")
+	require.NoError(t, err)
+	assert.Equal(t, NotInstalledStatus, model.Status)
 
-		model, err := lookup.ByID(t.Context(), "ei:efficientnet-b4")
-		require.NoError(t, err)
-		require.NotNil(t, model)
+	writeTree(t, modelsDir, map[string]string{"edge-impulse/efficientnet-b4-qnn/model.eim": "eim"})
+	model, err = lookup.ByID(t.Context(), "ei:efficientnet-b4")
+	require.NoError(t, err)
+	assert.Equal(t, NotInstalledStatus, model.Status, "the same lookup answers from its first scan")
 
-		_, err = lookup.ByBrick(t.Context(), "arduino:image_classification")
-		require.NoError(t, err)
+	model, err = idx.NewLookup().ByID(t.Context(), "ei:efficientnet-b4")
+	require.NoError(t, err)
+	assert.Equal(t, InstalledStatus, model.Status, "a new lookup scans again")
+}
 
-		supported, err := lookup.ModelForBrick(t.Context(), "ei:efficientnet-b4", "arduino:image_classification")
-		require.NoError(t, err)
-		assert.NotNil(t, supported)
-
-		assert.Equal(t, int64(1), listings.Load())
-	})
-
-	t.Run("a declared model needs no listing at all", func(t *testing.T) {
-		listings.Store(0)
-		lookup := newIndex(t).NewLookup()
-
-		model, err := lookup.ByID(t.Context(), "piper-tts-en")
-		require.NoError(t, err)
-		require.NotNil(t, model)
-
-		supported, err := lookup.ModelForBrick(t.Context(), "piper-tts-en", "arduino:tts")
-		require.NoError(t, err)
-		assert.NotNil(t, supported)
-
-		assert.Zero(t, listings.Load())
-	})
-
-	t.Run("each new Lookup takes its own listing", func(t *testing.T) {
-		listings.Store(0)
-		idx := newIndex(t)
-
-		_, err := idx.NewLookup().ByID(t.Context(), "ei:efficientnet-b4")
-		require.NoError(t, err)
-		_, err = idx.NewLookup().ByBrick(t.Context(), "arduino:image_classification")
-		require.NoError(t, err)
-
-		assert.Equal(t, int64(2), listings.Load())
+// downloadedFiles is what the hf-handler leaves for an undeclared model: the file and its record.
+func downloadedFiles(t *testing.T, modelsDir *paths.Path) {
+	t.Helper()
+	writeTree(t, modelsDir, map[string]string{
+		"llamacpp/org/repo/m-Q4_0.gguf": strings.Repeat("x", 1024*1024),
+		"llamacpp/org/repo/.arduino_metadata.yaml": `models:
+  - handler: hf-handler
+    model_id: llamacpp:org/repo/m-Q4_0
+    model_origin: user
+    files: [m-Q4_0.gguf]
+    inputs: {models_repository: llamacpp, model_url: "llamacpp:org/repo:Q4_0"}
+`,
 	})
 }
 
 // TestDownloadByURL pins what reaches the container for an undeclared model: the
 // hf-handler's script, the caller's URL, and models_repository fixed to llamacpp.
-// downloadedEntry is what the listing reports for the model these downloads write: the
-// record names the link, so the reconcile step can describe it.
-const downloadedEntry = `{"id":"llamacpp:org/repo/m-Q4_0","name":"org/repo/m-Q4_0","handler":"llamacpp",
-	"model_origin":"user","installed":true,"disk_size_mb":1,
-	"download_metadata":{"handler":"hf-handler","model_id":"llamacpp:org/repo/m-Q4_0",
-		"inputs":{"models_repository":"llamacpp","model_url":"llamacpp:org/repo:Q4_0"}}}`
-
 func TestDownloadByURL(t *testing.T) {
+	modelsDir := paths.New(t.TempDir())
 	var gotCmd []string
 	var gotEnv []string
 	cli := newFakeDockerClientWithEnv(func(_ string, cmd, env []string) (string, int) {
-		if len(cmd) > 0 && cmd[0] == listModelsCmd {
-			return listingWith(downloadedEntry), 0
-		}
 		if len(cmd) > 0 && strings.Contains(cmd[0], "hf_model_downloader.sh") {
 			gotCmd, gotEnv = cmd, env
+			downloadedFiles(t, modelsDir)
 		}
 		return `{"event":"info","description":"Downloaded to: /models/org/repo","artifacts":["/models/org/repo/m-Q4_0.gguf"],"model_id":"llamacpp:org/repo/m-Q4_0","size_mb":1}` + "\n", 0
 	})
-	dir := paths.New("testdata/with-handlers")
-	idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, paths.New("not-existing-path"), dir.Join("custom-models"), cli, config.Configuration{})
-	require.NoError(t, err)
+	idx := loadWithHandlers(t, modelsDir)
 
 	installed, err := idx.DownloadByURL(t.Context(), cli, "llamacpp:org/repo:Q4_0", "", platform.Platform{BoardName: "ventunoq"}, func(StreamMessage) {})
 	require.NoError(t, err)
@@ -505,21 +391,18 @@ func TestDownloadByURL(t *testing.T) {
 	assert.Equal(t, "llamacpp:org/repo/m-Q4_0", installed.ID)
 	assert.Equal(t, InstalledStatus, installed.Status)
 	assert.Equal(t, uint64(1024*1024), installed.Size)
-	assert.Equal(t, map[string]string{"source-model-url": "llamacpp:org/repo:Q4_0"}, installed.Metadata)
+	assert.Equal(t, map[string]string{"source-model-url": "llamacpp:org/repo:Q4_0", "runtime": "llamacpp", "publisher": "org"}, installed.Metadata)
 }
 
 // A repository already on disk is not transferred again: the handler reports the model it
 // finds, with no "complete" event, and the route answers from that event alone.
 func TestDownloadByURLReportsAnInstalledModel(t *testing.T) {
+	modelsDir := paths.New(t.TempDir())
+	downloadedFiles(t, modelsDir)
 	cli := newFakeDockerClient(func(_ string, cmd []string) (string, int) {
-		if len(cmd) > 0 && cmd[0] == listModelsCmd {
-			return listingWith(downloadedEntry), 0
-		}
 		return `{"event":"info","description":"Model exists: org/repo (m-Q4_0.gguf)","artifacts":["/models/org/repo/m-Q4_0.gguf"],"model_id":"llamacpp:org/repo/m-Q4_0","size_mb":1}` + "\n", 0
 	})
-	dir := paths.New("testdata/with-handlers")
-	idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, paths.New("not-existing-path"), dir.Join("custom-models"), cli, config.Configuration{})
-	require.NoError(t, err)
+	idx := loadWithHandlers(t, modelsDir)
 
 	var messages []string
 	installed, err := idx.DownloadByURL(t.Context(), cli, "llamacpp:org/repo:Q4_0", "", platform.Platform{BoardName: "ventunoq"}, func(e StreamMessage) {
@@ -542,9 +425,7 @@ func TestDownloadRefusesAModelWithNothingToDownload(t *testing.T) {
 		started++
 		return "", 0
 	})
-	dir := paths.New("testdata/with-handlers")
-	idx, err := Load(platform.Platform{BoardName: "ventunoq"}, dir, paths.New("not-existing-path"), dir.Join("custom-models"), cli, config.Configuration{})
-	require.NoError(t, err)
+	idx := loadWithHandlers(t, paths.New(t.TempDir()))
 
 	// A nil docker client: a model that needs no download must not read it.
 	installed, err := idx.Install(t.Context(), nil, "piper-tts-en", platform.Platform{BoardName: "ventunoq"}, func(StreamMessage) {})

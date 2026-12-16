@@ -1101,7 +1101,7 @@ models:
 `)
 	err = cfg.AssetDir().Join("models-list.yaml").WriteFile(modelsIndexContent)
 	require.NoError(t, err)
-	modelIndex, err := modelsindex.Load(platform.GetPlatform(nil), cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), nil, config.Configuration{})
+	modelIndex, err := modelsindex.Load(platform.GetPlatform(nil), cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), config.Configuration{})
 	require.NoError(t, err)
 
 	env := hostEnvironment(t.Context(), appDesc.FullPath, cfg).Merge(appEnvironment(t.Context(), appDesc, bricksIndex, modelIndex, platform.Platform{}))
@@ -1179,7 +1179,7 @@ models:
 `)
 	err = cfg.AssetDir().Join("models-list.yaml").WriteFile(modelsIndexContent)
 	require.NoError(t, err)
-	modelIndex, err := modelsindex.Load(platform.GetPlatform(nil), cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), nil, config.Configuration{})
+	modelIndex, err := modelsindex.Load(platform.GetPlatform(nil), cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), config.Configuration{})
 	require.NoError(t, err)
 
 	env := hostEnvironment(t.Context(), appDesc.FullPath, cfg).Merge(appEnvironment(t.Context(), appDesc, bricksIndex, modelIndex, platform.Platform{}))
@@ -1259,7 +1259,7 @@ models:
 `)
 	err = cfg.AssetDir().Join("models-list.yaml").WriteFile(modelsIndexContent)
 	require.NoError(t, err)
-	modelIndex, err := modelsindex.Load(platform.GetPlatform(nil), cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), nil, config.Configuration{})
+	modelIndex, err := modelsindex.Load(platform.GetPlatform(nil), cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), config.Configuration{})
 	require.NoError(t, err)
 
 	env := hostEnvironment(t.Context(), appDesc.FullPath, cfg).Merge(appEnvironment(t.Context(), appDesc, bricksIndex, modelIndex, platform.Platform{}))

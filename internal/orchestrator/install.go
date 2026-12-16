@@ -142,7 +142,7 @@ func InstallRelease(
 	if err != nil {
 		return InstallReleaseResult{}, fmt.Errorf("failed to load the installed release: %w", err)
 	}
-	prj, err := renderRelease(ctx, docker, provisioner, installedApp, cfg, plat)
+	prj, err := renderRelease(ctx, provisioner, installedApp, cfg, plat)
 	if err != nil {
 		return InstallReleaseResult{}, err
 	}

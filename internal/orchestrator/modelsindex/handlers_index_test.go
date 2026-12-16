@@ -144,6 +144,7 @@ func TestResolveVars(t *testing.T) {
 func TestGetImagesHandlersFromInlineYAML(t *testing.T) {
 	tempDir := paths.New(t.TempDir())
 
+	// The listing key of an older handlers file is ignored, and its image no longer pulled.
 	yamlContent := `listing:
   image: test-registry/models-downloader:listing
   volumes:
@@ -204,7 +205,7 @@ handlers:
 
 	images := handlersIndex.GetDockerImages()
 	slices.Sort(images)
-	assert.Equal(t, []string{"test-registry/models-downloader:ai-hub", "test-registry/models-downloader:ei", "test-registry/models-downloader:hf", "test-registry/models-downloader:listing"}, images)
+	assert.Equal(t, []string{"test-registry/models-downloader:ai-hub", "test-registry/models-downloader:ei", "test-registry/models-downloader:hf"}, images)
 }
 
 func testHandlersIndex() *HandlersIndex {
@@ -214,51 +215,49 @@ func testHandlersIndex() *HandlersIndex {
 	}
 }
 
-func TestUserDownloadModel(t *testing.T) {
+func TestUserModel(t *testing.T) {
 	inputs := map[string]string{
 		"models_repository": "llamacpp",
 		"model_directory":   "unsloth/Qwen3.5-0.8B-GGUF",
 		"model_url":         "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/blob/f4db1b3/Qwen3.5-0.8B-Q4_0.gguf",
 	}
-	entry := func(mutate func(*handlerModelEntry)) handlerModelEntry {
+	entry := func(mutate func(*listedModel)) *listedModel {
 		// An ad-hoc id is qualified by the repository directory the file landed in, so it
 		// cannot collide with a same-named GGUF from another owner.
-		e := handlerModelEntry{
-			ID:          "llamacpp:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_0",
-			Name:        "unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_0",
-			Handler:     "llamacpp",
-			ModelOrigin: "user",
-			Metadata: &entryMetadata{
-				ModelID: "llamacpp:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_0",
-				Handler: "hf-handler",
-				Inputs:  inputs,
+		e := &listedModel{
+			id:   "llamacpp:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_0",
+			name: "unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_0",
+			record: &downloadRecord{
+				modelID: "llamacpp:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_0",
+				origin:  "user",
+				handler: "hf-handler",
+				inputs:  inputs,
 			},
 		}
 		if mutate != nil {
-			mutate(&e)
+			mutate(e)
 		}
 		return e
 	}
 
 	t.Run("appends a model no models-list.yaml entry declares", func(t *testing.T) {
-		model, ok := testHandlersIndex().userDownloadModel(entry(nil))
+		model, ok := testHandlersIndex().userModel(entry(nil))
 		require.True(t, ok)
 		assert.Equal(t, "llamacpp:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_0", model.ID)
 		assert.Equal(t, "unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_0", model.Name)
+		assert.Equal(t, UserOrigin, model.Origin)
 		assert.False(t, model.IsBuiltIn, "a built-in model cannot be deleted")
-		assert.Nil(t, model.ModelFolderPath, "the listing's path is a container path")
+		assert.Nil(t, model.ModelFolderPath)
 		require.NotNil(t, model.Deployment)
-		// The handler id comes from the record: entry.Handler is a namespace.
 		assert.Equal(t, "hf-handler", model.Deployment.Handler)
 		assert.Equal(t, inputs, model.Deployment.VariablesForPlatform("unoq"))
 		assert.Equal(t, []BrickConfig{{ID: "arduino:llm"}, {ID: "arduino:decision_model"}}, model.Bricks)
-		// Nothing declares this model, and the listing reports no metadata for it.
 		assert.Nil(t, model.Metadata)
 	})
 
 	t.Run("a projection file opens the bricks that read images", func(t *testing.T) {
-		model, ok := testHandlersIndex().userDownloadModel(entry(func(e *handlerModelEntry) {
-			e.Mmproj = "mmproj-F16.gguf"
+		model, ok := testHandlersIndex().userModel(entry(func(e *listedModel) {
+			e.mmproj = "mmproj-F16.gguf"
 		}))
 		require.True(t, ok)
 		assert.Equal(t, []BrickConfig{
@@ -266,65 +265,56 @@ func TestUserDownloadModel(t *testing.T) {
 		}, model.Bricks)
 	})
 
-	// models-downloader <= 0.12.0 writes neither field, so on an older image every
-	// undeclared entry falls into one of these two cases and nothing is appended.
-	t.Run("skips an entry the handler marks builtin", func(t *testing.T) {
-		_, ok := testHandlersIndex().userDownloadModel(entry(func(e *handlerModelEntry) {
-			e.ModelOrigin = "builtin"
-		}))
+	t.Run("skips a curated model", func(t *testing.T) {
+		_, ok := testHandlersIndex().userModel(entry(func(e *listedModel) { e.curated = true }))
 		assert.False(t, ok)
 	})
 
 	t.Run("skips an entry with no download record", func(t *testing.T) {
-		_, ok := testHandlersIndex().userDownloadModel(entry(func(e *handlerModelEntry) {
-			e.Metadata = nil
-		}))
+		_, ok := testHandlersIndex().userModel(entry(func(e *listedModel) { e.record = nil }))
 		assert.False(t, ok)
 	})
 
 	t.Run("skips an entry whose record carries no inputs", func(t *testing.T) {
-		_, ok := testHandlersIndex().userDownloadModel(entry(func(e *handlerModelEntry) {
-			e.Metadata.Inputs = nil
-		}))
+		_, ok := testHandlersIndex().userModel(entry(func(e *listedModel) { e.record.inputs = nil }))
 		assert.False(t, ok)
 	})
 
 	// Two quantizations of one repository share a record naming the last downloaded.
 	t.Run("skips an entry whose record names another model", func(t *testing.T) {
-		_, ok := testHandlersIndex().userDownloadModel(entry(func(e *handlerModelEntry) {
-			e.Metadata.ModelID = "llamacpp:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q8_0"
+		_, ok := testHandlersIndex().userModel(entry(func(e *listedModel) {
+			e.record.modelID = "llamacpp:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q8_0"
 		}))
 		assert.False(t, ok)
 	})
 
 	t.Run("skips an entry naming a handler the index does not know", func(t *testing.T) {
-		_, ok := testHandlersIndex().userDownloadModel(entry(func(e *handlerModelEntry) {
-			e.Metadata.Handler = "not-a-handler"
-		}))
+		_, ok := testHandlersIndex().userModel(entry(func(e *listedModel) { e.record.handler = "not-a-handler" }))
 		assert.False(t, ok)
 	})
 }
 
-func TestApplyStatusTo(t *testing.T) {
-	diskSize, yamlSize := 507.0, 480.0
+func TestApply(t *testing.T) {
+	diskSize := 507.0
+	declared := uint64(480 * 1024 * 1024)
 
 	t.Run("installed prefers the on-disk size", func(t *testing.T) {
-		var model AIModel
-		handlerModelEntry{Installed: true, DiskSizeMB: &diskSize, ModelSizeMB: &yamlSize}.applyStat(&model)
+		model := AIModel{Size: declared}
+		(&listedModel{installed: true, diskSizeMB: &diskSize}).apply(&model)
 		assert.Equal(t, InstalledStatus, model.Status)
 		assert.Equal(t, uint64(507*1024*1024), model.Size)
 	})
 
-	t.Run("not installed falls back to the declared size", func(t *testing.T) {
-		var model AIModel
-		handlerModelEntry{Installed: false, DiskSizeMB: &diskSize, ModelSizeMB: &yamlSize}.applyStat(&model)
+	t.Run("not installed keeps the declared size", func(t *testing.T) {
+		model := AIModel{Size: declared}
+		(&listedModel{diskSizeMB: &diskSize}).apply(&model)
 		assert.Equal(t, NotInstalledStatus, model.Status)
-		assert.Equal(t, uint64(480*1024*1024), model.Size)
+		assert.Equal(t, declared, model.Size)
 	})
 
 	t.Run("a transfer in flight is its own status", func(t *testing.T) {
 		var model AIModel
-		handlerModelEntry{Installed: false, Downloading: true}.applyStat(&model)
+		(&listedModel{downloading: true}).apply(&model)
 		assert.Equal(t, DownloadingStatus, model.Status)
 		assert.Zero(t, model.Size)
 	})
@@ -415,8 +405,8 @@ handlers:
 	entry, declares := written.Handlers[0]["hf-handler"]
 	require.True(t, declares)
 	assert.Equal(t, "build.example/models-downloader:hf", entry.Image)
-	// The listing is not cropped: it is not a handler of a model.
-	assert.Equal(t, "build.example/models-downloader:listing", written.Listing.Image)
+	// The listing is built in Go, so the frozen file drops the listing key.
+	assert.NotContains(t, string(content), "listing")
 	// What the freeze does not answer stays a reference for whoever reads the file.
 	assert.Equal(t, []string{"${MODELS_PATH}/${models_repository}:/models"}, entry.Volumes)
 }

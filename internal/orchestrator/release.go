@@ -95,7 +95,7 @@ func BuildRelease(
 	}
 
 	// Loaded per build, never by the caller: an index must be the target's own.
-	plat, bricksIndex, servicesIndex, modelsIndex, err := targetIndexes(cfg, docker, req.Target)
+	plat, bricksIndex, servicesIndex, modelsIndex, err := targetIndexes(cfg, req.Target)
 	if err != nil {
 		return BuildReleaseResult{}, nil, err
 	}
@@ -502,7 +502,7 @@ func freezeBricksIndex(remoteIndex *bricksindex.RemoteIndex, bricks []app.Brick,
 
 // targetIndexes are the indexes of the board the release is built for: which bricks and
 // services exist, and which compose variant they use, depend on it.
-func targetIndexes(cfg config.Configuration, docker command.Cli, target string) (platform.Platform, *bricksindex.BricksIndex, *servicesindex.ServicesIndex, *modelsindex.ModelsIndex, error) {
+func targetIndexes(cfg config.Configuration, target string) (platform.Platform, *bricksindex.BricksIndex, *servicesindex.ServicesIndex, *modelsindex.ModelsIndex, error) {
 	plat := platform.GetPlatform(cfg.DataDir())
 	if target != "" {
 		targetPlatform, ok := platform.ForBoard(target)
@@ -523,7 +523,7 @@ func targetIndexes(cfg config.Configuration, docker command.Cli, target string) 
 	if err != nil {
 		return platform.Platform{}, nil, nil, nil, fmt.Errorf("failed to load the services index of %s: %w", plat.BoardName, err)
 	}
-	modelsIndex, err := modelsindex.Load(plat, cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), docker.Client(), cfg)
+	modelsIndex, err := modelsindex.Load(plat, cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), cfg)
 	if err != nil {
 		return platform.Platform{}, nil, nil, nil, fmt.Errorf("failed to load the models index of %s: %w", plat.BoardName, err)
 	}

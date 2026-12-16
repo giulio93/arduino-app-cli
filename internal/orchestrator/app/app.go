@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/arduino/go-paths-helper"
-	"github.com/docker/cli/cli/command"
 	yaml "github.com/goccy/go-yaml"
 
 	"github.com/arduino/arduino-app-cli/internal/fatomic"
@@ -329,9 +328,9 @@ func (a *ArduinoApp) ReleaseBricks(bricksDir *paths.Path) (*bricksindex.BricksIn
 // Models is the models index to validate the app against: a release answers with the one
 // its build froze, the only index aware of a custom model it ships, and an editable app
 // with the board index this cli holds.
-func (a *ArduinoApp) Models(board *modelsindex.ModelsIndex, docker command.Cli, cfg config.Configuration, plat platform.Platform) *modelsindex.ModelsIndex {
+func (a *ArduinoApp) Models(board *modelsindex.ModelsIndex, cfg config.Configuration, plat platform.Platform) *modelsindex.ModelsIndex {
 	if a.IsRelease() {
-		frozen, err := a.ReleaseModels(docker, cfg, plat)
+		frozen, err := a.ReleaseModels(cfg, plat)
 		if err != nil {
 			slog.Warn("cannot read the models the release ships", slog.String("app", a.Name), slog.String("error", err.Error()))
 		} else {
@@ -343,13 +342,12 @@ func (a *ArduinoApp) Models(board *modelsindex.ModelsIndex, docker command.Cli, 
 
 // ReleaseModels is the models index a release ships in its .cache, the ones its build
 // wired the app with.
-func (a *ArduinoApp) ReleaseModels(docker command.Cli, cfg config.Configuration, plat platform.Platform) (*modelsindex.ModelsIndex, error) {
+func (a *ArduinoApp) ReleaseModels(cfg config.Configuration, plat platform.Platform) (*modelsindex.ModelsIndex, error) {
 	return modelsindex.Load(
 		plat,
 		a.ProvisioningStateDir(),
 		cfg.ModelsDir(),
 		cfg.CustomModelsDir(),
-		docker.Client(),
 		cfg,
 	)
 }

@@ -146,8 +146,9 @@ type ModelsIndex struct {
 	modelsDir       *paths.Path
 	customModelsDir *paths.Path
 	Handlers        *HandlersIndex
-	cli             client.APIClient
 	plat            platform.Platform
+	// Of every board: a GGUF another board's entry declares is still not a user model.
+	ggufDecls []ggufDeclaration
 }
 
 // Lookup answers several model queries against at most one listing run. Not safe for
@@ -164,8 +165,7 @@ func (m *ModelsIndex) NewLookup() *Lookup {
 	return &Lookup{idx: m}
 }
 
-// listing runs on first use only, and remembers a failure: retrying it per query would
-// mean a container start per question.
+// listing scans the disk on first use only, so several queries walk it once.
 func (l *Lookup) listing(ctx context.Context) error {
 	if l.loaded {
 		return l.err
@@ -253,12 +253,31 @@ func (m AIModel) NeedsNoDownload() bool {
 
 func (m *ModelsIndex) listModels(ctx context.Context) ([]AIModel, error) {
 	known := m.loadDryModels()
-	if m.Handlers == nil || m.cli == nil {
+	if m.Handlers == nil {
 		return known, nil
 	}
-	models, err := m.Handlers.getModelsInfo(ctx, m.cli, known)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return known, err
+	}
+	entries := newScanner(m.modelsDir.String(), m.plat.BoardName).list(m.InternalModels, m.ggufDecls)
+
+	// A shallow clone: apply replaces the maps it writes rather than editing them.
+	models := slices.Clone(known)
+	index := make(map[string]int, len(known))
+	for i, model := range known {
+		index[model.ID] = i
+	}
+	for _, entry := range entries {
+		if i, ok := index[entry.id]; ok {
+			entry.apply(&models[i])
+			continue
+		}
+		model, ok := m.Handlers.userModel(entry)
+		if !ok {
+			continue
+		}
+		entry.apply(&model)
+		models = append(models, model)
 	}
 	return models, nil
 }
@@ -274,7 +293,7 @@ func (m *ModelsIndex) loadDryModels() []AIModel {
 
 // Load constructs a ModelsIndex. Pass the result of LoadHandlers as handlers;
 // nil is accepted and disables handler-backed status checks.
-func Load(plat platform.Platform, dir *paths.Path, modelsDir *paths.Path, customModelsDir *paths.Path, cli client.APIClient, cfg config.Configuration) (*ModelsIndex, error) {
+func Load(plat platform.Platform, dir *paths.Path, modelsDir *paths.Path, customModelsDir *paths.Path, cfg config.Configuration) (*ModelsIndex, error) {
 	if dir == nil || modelsDir == nil {
 		return &ModelsIndex{}, errors.New("either dir or modelsDir must be provided")
 	}
@@ -289,6 +308,7 @@ func Load(plat platform.Platform, dir *paths.Path, modelsDir *paths.Path, custom
 		return nil, err
 	}
 
+	decls := declaredGGUFs(models)
 	models = slices.DeleteFunc(models, func(model AIModel) bool {
 		return plat.BoardName != "" &&
 			len(model.SupportedBoards) != 0 &&
@@ -300,8 +320,8 @@ func Load(plat platform.Platform, dir *paths.Path, modelsDir *paths.Path, custom
 		customModelsDir: customModelsDir,
 		modelsDir:       modelsDir,
 		Handlers:        handlers,
-		cli:             cli,
 		plat:            plat,
+		ggufDecls:       decls,
 	}, nil
 }
 

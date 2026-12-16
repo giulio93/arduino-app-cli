@@ -231,8 +231,8 @@ handlers:
             command: ["/app/edge_impulse/check.sh"]
 `)))
 
-	// No docker client: the listing does not run, so every model is the declared one.
-	modelsIndex, err := modelsindex.Load(unoQPlatform, cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), nil, cfg)
+	// The models dir is empty, so every model reads as declared.
+	modelsIndex, err := modelsindex.Load(unoQPlatform, cfg.AssetDir(), cfg.ModelsDir(), cfg.CustomModelsDir(), cfg)
 	require.NoError(t, err)
 
 	localBrick := bricksindex.Brick{ID: "local:my_brick", Source: bricksindex.Local}
@@ -286,7 +286,7 @@ handlers:
 	assert.False(t, frozenBricks.IsBuiltIn("acme:hello"))
 
 	// The frozen index is read back the way a board reads its own.
-	frozen, err := modelsindex.Load(unoQPlatform, prebuildDir, cfg.ModelsDir(), cfg.CustomModelsDir(), nil, cfg)
+	frozen, err := modelsindex.Load(unoQPlatform, prebuildDir, cfg.ModelsDir(), cfg.CustomModelsDir(), cfg)
 	require.NoError(t, err)
 	assert.True(t, frozen.IsKnown("ei:efficientnet-b4"))
 	assert.True(t, frozen.IsKnown("piper-tts-en"), "built-in models should be included in the frozen index")

@@ -210,8 +210,8 @@ func mainContainer(t *testing.T, appDir *paths.Path) appContainer {
 	return appContainer{ID: fields[0], StartedAt: fields[1]}
 }
 
-// skipWithoutModelsImage skips a test that reads what the models-downloader container
-// reports. That image is arm64 only.
+// skipWithoutModelsImage skips a test that runs a models-downloader handler container.
+// That image is arm64 only.
 func skipWithoutModelsImage(t *testing.T) {
 	t.Helper()
 	if runtime.GOARCH != ARM64Arch {

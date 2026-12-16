@@ -21,7 +21,7 @@ import (
 
 func TestModelsIndex(t *testing.T) {
 	t.Run("it parses a valid model-list.yaml and custom models", func(t *testing.T) {
-		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("path-not-existing"), paths.New("testdata/custom-models"), nil, config.Configuration{})
+		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("path-not-existing"), paths.New("testdata/custom-models"), config.Configuration{})
 		require.NoError(t, err)
 		require.NotNil(t, modelsIndex)
 		models := modelsIndex.loadDryModels()
@@ -29,20 +29,20 @@ func TestModelsIndex(t *testing.T) {
 	})
 
 	t.Run("dir and modelsDir are required", func(t *testing.T) {
-		_, err := Load(platform.GetPlatform(nil), nil, nil, nil, nil, config.Configuration{})
+		_, err := Load(platform.GetPlatform(nil), nil, nil, nil, config.Configuration{})
 		require.Error(t, err)
 
-		_, err = Load(platform.GetPlatform(nil), paths.New("testdata"), nil, nil, nil, config.Configuration{})
+		_, err = Load(platform.GetPlatform(nil), paths.New("testdata"), nil, nil, config.Configuration{})
 		require.Error(t, err)
 
-		_, err = Load(platform.GetPlatform(nil), nil, paths.New(t.TempDir()), nil, nil, config.Configuration{})
+		_, err = Load(platform.GetPlatform(nil), nil, paths.New(t.TempDir()), nil, config.Configuration{})
 		require.Error(t, err)
 	})
 
 	t.Run("custom models folder can be empty", func(t *testing.T) {
 		dir := paths.New(t.TempDir())
 		require.NoError(t, dir.Join("models-list.yaml").WriteFile([]byte("models: []\n")))
-		modelsIndex, err := Load(platform.GetPlatform(nil), dir, paths.New(t.TempDir()), nil, nil, config.Configuration{})
+		modelsIndex, err := Load(platform.GetPlatform(nil), dir, paths.New(t.TempDir()), nil, config.Configuration{})
 		require.NoError(t, err)
 		require.Len(t, modelsIndex.loadDryModels(), 0)
 	})
@@ -50,7 +50,7 @@ func TestModelsIndex(t *testing.T) {
 	t.Run("it loads nested custom models correctly", func(t *testing.T) {
 		dir := paths.New(t.TempDir())
 		require.NoError(t, dir.Join("models-list.yaml").WriteFile([]byte("models: []\n")))
-		modelsIndex, err := Load(platform.GetPlatform(nil), dir, paths.New("path-not-existing"), paths.New("testdata/with-nested-models"), nil, config.Configuration{})
+		modelsIndex, err := Load(platform.GetPlatform(nil), dir, paths.New("path-not-existing"), paths.New("testdata/with-nested-models"), config.Configuration{})
 		assert.NoError(t, err)
 		assert.NotEmpty(t, modelsIndex)
 		assert.Len(t, modelsIndex.loadDryModels(), 2)
@@ -66,7 +66,7 @@ func TestModelsIndex(t *testing.T) {
 
 	t.Run("it filter model for supported boards", func(t *testing.T) {
 		t.Run("app", func(t *testing.T) {
-			modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New(t.TempDir()), nil, nil, config.Configuration{})
+			modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New(t.TempDir()), nil, config.Configuration{})
 			require.NoError(t, err)
 
 			models := modelsIndex.loadDryModels()
@@ -75,7 +75,7 @@ func TestModelsIndex(t *testing.T) {
 
 		t.Run("foo-board", func(t *testing.T) {
 			platform := platform.Platform{BoardName: "foo-board"}
-			modelsIndex, err := Load(platform, paths.New("testdata"), paths.New(t.TempDir()), nil, nil, config.Configuration{})
+			modelsIndex, err := Load(platform, paths.New("testdata"), paths.New(t.TempDir()), nil, config.Configuration{})
 			require.NoError(t, err)
 
 			models := modelsIndex.loadDryModels()
@@ -84,7 +84,7 @@ func TestModelsIndex(t *testing.T) {
 
 		t.Run("other board", func(t *testing.T) {
 			platform := platform.Platform{BoardName: "some-other-board"}
-			modelsIndex, err := Load(platform, paths.New("testdata"), paths.New(t.TempDir()), nil, nil, config.Configuration{})
+			modelsIndex, err := Load(platform, paths.New("testdata"), paths.New(t.TempDir()), nil, config.Configuration{})
 			require.NoError(t, err)
 
 			models := modelsIndex.loadDryModels()
@@ -94,7 +94,7 @@ func TestModelsIndex(t *testing.T) {
 	})
 
 	t.Run("it gets a preloaded model by ID", func(t *testing.T) {
-		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("testdata/custom-models"), nil, nil, config.Configuration{})
+		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("testdata/custom-models"), nil, config.Configuration{})
 		require.NoError(t, err)
 		model, err := modelsIndex.NewLookup().ByID(t.Context(), "not-existing-model")
 		require.NoError(t, err)
@@ -127,7 +127,7 @@ func TestModelsIndex(t *testing.T) {
 	})
 
 	t.Run("it load builtin model", func(t *testing.T) {
-		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("testdata/models"), nil, nil, config.Configuration{})
+		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("testdata/models"), nil, config.Configuration{})
 		require.NoError(t, err)
 
 		model, err := modelsIndex.NewLookup().ByID(t.Context(), "a-builtin-model")
@@ -161,67 +161,19 @@ func TestModelsIndex(t *testing.T) {
 		assert.Equal(t, InstalledStatus, model.Status)
 	})
 
-	t.Run("it read the status of the model from the handler listing", func(t *testing.T) {
-		t.Run("installed", func(t *testing.T) {
-			cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-				return listingWith(`{"id":"a-model-not-preloaded-with-handler","installed":true}`), 0
-			})
-			modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("testdata/models"), nil, cli, config.Configuration{})
-			require.NoError(t, err)
+	// The disk cases live in TestGetModelByID: this entry declares no platform, so there is nowhere to look for it.
+	t.Run("a model that declares no platform reads not installed", func(t *testing.T) {
+		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("testdata/models"), nil, config.Configuration{})
+		require.NoError(t, err)
 
-			model, err := modelsIndex.NewLookup().ByID(t.Context(), "a-model-not-preloaded-with-handler")
-			require.NoError(t, err)
-			require.NotNil(t, model)
-			assert.Equal(t, &AIModel{
-				ID: "a-model-not-preloaded-with-handler",
-				Deployment: &ModelDeployment{
-					Handler:   "my-handler",
-					PreLoaded: false,
-				},
-				IsBuiltIn: false,
-				Origin:    CuratedOrigin,
-				Status:    InstalledStatus,
-			}, model)
-		})
-
-		t.Run("not installed: a download is in flight", func(t *testing.T) {
-			cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-				return listingWith(`{"id":"a-model-not-preloaded-with-handler","installed":false,"downloading":true}`), 0
-			})
-			modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("testdata/models"), nil, cli, config.Configuration{})
-			require.NoError(t, err)
-
-			model, err := modelsIndex.NewLookup().ByID(t.Context(), "a-model-not-preloaded-with-handler")
-			require.NoError(t, err)
-			require.NotNil(t, model)
-			assert.Equal(t, &AIModel{
-				ID: "a-model-not-preloaded-with-handler",
-				Deployment: &ModelDeployment{
-					Handler:   "my-handler",
-					PreLoaded: false,
-				},
-				IsBuiltIn: false,
-				Origin:    CuratedOrigin,
-				Status:    DownloadingStatus,
-			}, model)
-		})
-
-		t.Run("not installed: absent from disk", func(t *testing.T) {
-			cli := newFakeDockerClient(func(image string, cmd []string) (string, int) {
-				return listingWith(`{"id":"a-model-not-preloaded-with-handler","installed":false}`), 0
-			})
-			modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("testdata/models"), nil, cli, config.Configuration{})
-			require.NoError(t, err)
-
-			model, err := modelsIndex.NewLookup().ByID(t.Context(), "a-model-not-preloaded-with-handler")
-			require.NoError(t, err)
-			require.NotNil(t, model)
-			assert.Equal(t, NotInstalledStatus, model.Status)
-		})
+		model, err := modelsIndex.NewLookup().ByID(t.Context(), "a-model-not-preloaded-with-handler")
+		require.NoError(t, err)
+		require.NotNil(t, model)
+		assert.Equal(t, NotInstalledStatus, model.Status)
 	})
 
 	t.Run("it get custom model by id", func(t *testing.T) {
-		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("not-existing-path"), paths.New("testdata/custom-models"), nil, config.Configuration{})
+		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("not-existing-path"), paths.New("testdata/custom-models"), config.Configuration{})
 		require.NoError(t, err)
 
 		eimodel, err := modelsIndex.NewLookup().ByID(t.Context(), "my-model-id")
@@ -247,7 +199,7 @@ func TestModelsIndex(t *testing.T) {
 
 	t.Run("it returns empty models-list.yaml if the model file does not exist", func(t *testing.T) {
 		dir := paths.New(t.TempDir()).Join("missing")
-		modelsIndex, err := Load(platform.GetPlatform(nil), dir, paths.New(t.TempDir()), nil, nil, config.Configuration{})
+		modelsIndex, err := Load(platform.GetPlatform(nil), dir, paths.New(t.TempDir()), nil, config.Configuration{})
 		require.NoError(t, err)
 		require.NotNil(t, modelsIndex)
 		assert.Empty(t, modelsIndex.InternalModels)
@@ -255,7 +207,7 @@ func TestModelsIndex(t *testing.T) {
 	})
 
 	t.Run("it gets models by a brick", func(t *testing.T) {
-		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("path-not-existing"), paths.New("testdata/custom-models"), nil, config.Configuration{})
+		modelsIndex, err := Load(platform.GetPlatform(nil), paths.New("testdata"), paths.New("path-not-existing"), paths.New("testdata/custom-models"), config.Configuration{})
 		require.NoError(t, err)
 
 		model, err := modelsIndex.NewLookup().ByBrick(t.Context(), "not-existing-brick")

@@ -24,8 +24,6 @@ import (
 )
 
 func TestAIModelList(t *testing.T) {
-	skipWithoutModelsImage(t)
-
 	httpClient := GetHttpclient(t, e2e.WithBoardName("unoq"))
 	var allAIModelsLen int
 
@@ -57,8 +55,6 @@ func TestAIModelList(t *testing.T) {
 }
 
 func TestAIModelDetails(t *testing.T) {
-	skipWithoutModelsImage(t)
-
 	customModelDir := e2e.MkTempDir(t, "custom-models")
 
 	httpClient := GetHttpclient(t, e2e.WithCustomModelDir(customModelDir), e2e.WithBoardName("unoq"))
@@ -176,8 +172,6 @@ func TestAIModelDetails(t *testing.T) {
 }
 
 func TestAIModelDelete(t *testing.T) {
-	skipWithoutModelsImage(t)
-
 	customModelDir := e2e.MkTempDir(t, "custom-models")
 
 	httpClient := GetHttpclient(t, e2e.WithCustomModelDir(customModelDir), e2e.WithBoardName("unoq"))

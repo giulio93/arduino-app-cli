@@ -150,7 +150,7 @@ func (sseRecorder) SetWriteDeadline(time.Time) error { return nil }
 func testModelsIndex(t *testing.T) *modelsindex.ModelsIndex {
 	t.Helper()
 	idx, err := modelsindex.Load(platform.GetPlatform(nil), paths.New("testdata"),
-		paths.New(t.TempDir()), nil, nil, config.Configuration{})
+		paths.New(t.TempDir()), nil, config.Configuration{})
 	require.NoError(t, err)
 	return idx
 }
