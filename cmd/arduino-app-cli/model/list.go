@@ -33,7 +33,7 @@ func newModelListCmd() *cobra.Command {
 }
 
 func modelListHandler(ctx context.Context, excludeBuiltin bool) {
-	// One listing run, in a container, so the cost is at this line and not hidden.
+	// One scan of the models dir.
 	models, err := servicelocator.GetModelsIndex().NewLookup().All(ctx)
 	if err != nil {
 		// Without the listing every model reads not-installed, so there is no list to

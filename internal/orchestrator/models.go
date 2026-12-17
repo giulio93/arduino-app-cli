@@ -35,8 +35,8 @@ type AIModelsListRequest struct {
 	FilterByBrickID []string
 }
 
-// AIModelsList answers every model, filtered by brick when the request names one. It runs
-// one listing container, and fails when that fails: the install status of every model
+// AIModelsList answers every model, filtered by brick when the request names one. It scans
+// the models dir once, and fails when that fails: the install status of every model
 // comes from there, so a list without it states the declaration's guess as fact.
 func AIModelsList(ctx context.Context, req AIModelsListRequest, modelsIndex *modelsindex.ModelsIndex) ([]modelsindex.AIModel, error) {
 	collection, err := modelsIndex.NewLookup().All(ctx)
@@ -53,7 +53,7 @@ func AIModelsList(ctx context.Context, req AIModelsListRequest, modelsIndex *mod
 	return collection, nil
 }
 
-// AIModelDetails describes the model id names. It runs the listing container unless the
+// AIModelDetails describes the model id names. It scans the models dir unless the
 // model is installed by its declaration. The id is plain: the API decodes the path before
 // calling in.
 func AIModelDetails(ctx context.Context, modelsIndex *modelsindex.ModelsIndex, id string) (modelsindex.AIModel, bool, error) {
